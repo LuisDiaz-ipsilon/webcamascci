@@ -1,3 +1,5 @@
+![Demo de DJ ASCII Cam](demo.gif)
+
 # DJ ASCII Cam
 
 Webcam en vivo → ASCII en tiempo real para proyector, con **detección de persona** y
