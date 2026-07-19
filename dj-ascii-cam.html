@@ -67,6 +67,15 @@
   <label><input type="checkbox" id="personFx" checked> Efecto persona (letras grandes)</label>
   <label><input type="checkbox" id="cutBg" checked> Recortar fondo detrás de la persona</label>
 
+  <label>Kick — fuerza del agrandamiento <span class="val" id="rkf">0.35</span></label>
+  <input type="range" id="kforce" min="0" max="0.9" step="0.05" value="0.35">
+
+  <label>Kick — sensibilidad <span class="val" id="rks">1.35</span></label>
+  <input type="range" id="ksens" min="1.05" max="2.5" step="0.05" value="1.35">
+  <label style="display:flex;align-items:center;gap:8px">Detector de kick
+    <span id="kdot" style="width:12px;height:12px;border-radius:50%;background:#333;display:inline-block"></span>
+  </label>
+
   <label>Reacción al audio <span class="val" id="rg">1.4</span></label>
   <input type="range" id="gain" min="0" max="3" step="0.1" value="1.4">
 
@@ -106,6 +115,9 @@ const pcv = $("pcanvas"), pctx = pcv.getContext("2d");
 
 let analyser, audioData, running=false, W=110, mirrorOn=true;
 
+// --- deteccion de kick (golpe grave) ---
+let bassAvg=0, kickEnv=0, lastKick=0, kickLo=1, kickHi=6;
+
 // ---- segmentacion persona ----
 let selfieSeg=null, latestMask=null, segBusy=false, gotMask=false;
 
@@ -141,9 +153,13 @@ async function start(){
     const actx = new AC();
     const src = actx.createMediaStreamSource(stream);
     analyser = actx.createAnalyser();
-    analyser.fftSize = 512;
+    analyser.fftSize = 2048;                 // más resolución en graves para el kick
     src.connect(analyser);
     audioData = new Uint8Array(analyser.frequencyBinCount);
+    // banda del kick (~35-130 Hz) traducida a índices de bin
+    const binHz = actx.sampleRate / analyser.fftSize;
+    kickLo = Math.max(1, Math.floor(35 / binHz));
+    kickHi = Math.max(kickLo+1, Math.ceil(130 / binHz));
 
     initSeg();
 
@@ -163,6 +179,22 @@ function audioLevel(){
   let sum=0; const n=Math.floor(audioData.length*0.6);
   for(let i=0;i<n;i++) sum+=audioData[i];
   return (sum/n)/255;
+}
+
+// detecta el golpe del kick y devuelve una envolvente 0..1 que sube en el
+// golpe y decae sola (se usa para agrandar a la persona y regresarla)
+function updateKick(now){
+  if(!analyser) return 0;
+  // audioData ya viene lleno por audioLevel() en este mismo frame
+  let sum=0, c=0;
+  for(let i=kickLo;i<=kickHi;i++){ sum+=audioData[i]; c++; }
+  const bass = (sum/Math.max(1,c))/255;                 // energía grave 0..1
+  const sens = parseFloat($("ksens").value);
+  const hit = bass > bassAvg*sens && bass > 0.12 && (now-lastKick) > 110;
+  if(hit){ kickEnv = 1; lastKick = now; }
+  bassAvg = bassAvg*0.9 + bass*0.1;                      // línea base adaptativa
+  kickEnv *= 0.82;                                       // decaimiento -> vuelve a normal
+  return kickEnv;
 }
 
 // dibuja src (video o mascara) en un ctx respetando el espejo
@@ -212,6 +244,10 @@ function loop(){
   const beat = 1 + (flick*gain - 0.15);
   const chars = $("invert").checked ? CHARS_INV : CHARS;
 
+  // kick -> envolvente para agrandar a la persona
+  const kick = updateKick(performance.now());
+  $("kdot").style.background = kick > 0.4 ? "#2ecc71" : "#333";
+
   let out = "";
   for(let y=0;y<H;y++){
     for(let x=0;x<W;x++){
@@ -232,10 +268,10 @@ function loop(){
   pre.style.opacity = (0.85 + Math.min(0.15, flick*0.4)).toFixed(3);
 
   // --- capa de la persona (letras mayusculas grandes) ---
-  renderPerson(fx, thr, contrast, beat, ratio);
+  renderPerson(fx, thr, contrast, beat, ratio, kick);
 }
 
-function renderPerson(fx, thr, contrast, beat, ratio){
+function renderPerson(fx, thr, contrast, beat, ratio, kick){
   // el canvas de la persona se ajusta EXACTO al bloque del <pre> para alinear
   const rect = pre.getBoundingClientRect();
   const dpr = Math.min(window.devicePixelRatio||1, 2);
@@ -262,6 +298,8 @@ function renderPerson(fx, thr, contrast, beat, ratio){
   pctx.textBaseline = "middle";
   pctx.fillStyle = "#fff";
 
+  // 1er paso: juntar las celdas de la persona y calcular su centroide
+  const xs=[], ys=[], cs=[]; let sx=0, sy=0;
   for(let y=0;y<H2;y++){
     for(let x=0;x<W2;x++){
       const i=(y*W2+x)*4;
@@ -272,9 +310,23 @@ function renderPerson(fx, thr, contrast, beat, ratio){
       l=Math.max(0,Math.min(1,l));
       const c = PERSON_CHARS[Math.min(PERSON_CHARS.length-1, Math.floor(l*(PERSON_CHARS.length-1)+1e-4))];
       if(c===" ") continue;
-      pctx.fillText(c, x*cw + cw/2, y*ch + ch/2);
+      const px = x*cw + cw/2, py = y*ch + ch/2;
+      xs.push(px); ys.push(py); cs.push(c); sx+=px; sy+=py;
     }
   }
+  const n = xs.length;
+  if(n===0) return;
+
+  // 2do paso: escalar TODA la persona desde su centroide con el kick
+  const cx = sx/n, cy = sy/n;
+  const kforce = parseFloat($("kforce").value);
+  const s = 1 + (kick||0)*kforce;              // 1 en reposo, >1 en el golpe
+  pctx.save();
+  pctx.translate(cx, cy);
+  pctx.scale(s, s);
+  pctx.translate(-cx, -cy);
+  for(let k=0;k<n;k++) pctx.fillText(cs[k], xs[k], ys[k]);
+  pctx.restore();
 }
 
 // ---- UI ----
@@ -282,6 +334,8 @@ $("start").onclick = ()=>{ if(!running) start(); };
 $("res").oninput  = e=> $("rw").textContent=e.target.value;
 $("pres").oninput = e=> $("rp").textContent=e.target.value;
 $("pthr").oninput = e=> $("rt").textContent=parseFloat(e.target.value).toFixed(2);
+$("kforce").oninput = e=> $("rkf").textContent=e.target.value;
+$("ksens").oninput = e=> $("rks").textContent=e.target.value;
 $("gain").oninput = e=> $("rg").textContent=e.target.value;
 $("contrast").oninput = e=> $("rc").textContent=e.target.value;
 $("full").onclick = ()=> document.documentElement.requestFullscreen();
