@@ -1,0 +1,11 @@
+# Mantener saltos de línea correctos por plataforma
+*.bat      text eol=crlf
+*.command  text eol=lf
+*.sh       text eol=lf
+*.ps1      text eol=crlf
+
+# Binarios del motor: git no debe tocarlos
+*.wasm     binary
+*.tflite   binary
+*.data     binary
+*.binarypb binary

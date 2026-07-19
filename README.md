@@ -5,17 +5,22 @@ Webcam en vivo → ASCII en tiempo real para proyector, con **detección de pers
 
 ## Cómo usarlo (offline, sin internet)
 
-1. **Doble clic en `start.command`.** Se abre una Terminal (déjala abierta) y el navegador con la app.
-   - Si macOS bloquea el `.command` la primera vez: clic derecho → **Abrir** → **Abrir**.
+1. **Doble clic en el lanzador de tu sistema:**
+   - **macOS:** `start.command`
+   - **Windows:** `start.bat`
+
+   Se abre una terminal (déjala abierta) y el navegador con la app.
+   - macOS, si bloquea el `.command` la primera vez: clic derecho → **Abrir** → **Abrir**.
+   - Windows, si aparece "Windows protegió tu PC": **Más información** → **Ejecutar de todas formas**.
 2. Clic en **▶ Iniciar cámara + mic** y da permiso de **cámara** y **micrófono**.
 3. Conecta el proyector como segunda pantalla, arrastra la ventana ahí, tecla **F** = pantalla completa.
 4. Tecla **H** = ocultar el panel para que no salga en el proyector.
 
 Para **detener**: cierra la ventana de Terminal.
 
-> ⚠️ Ábrelo **siempre con `start.command`**, no con doble clic al HTML. El motor de detección
-> de personas necesita el servidor local (restricción de seguridad del navegador). Si abres el
-> HTML directo, la app funciona pero **sin** el efecto de persona.
+> ⚠️ Ábrelo **siempre con el lanzador** (`start.command` en Mac, `start.bat` en Windows), no con
+> doble clic al HTML. El motor de detección de personas necesita el servidor local (restricción de
+> seguridad del navegador). Si abres el HTML directo, la app funciona pero **sin** el efecto de persona.
 
 ## Qué hace
 
@@ -46,12 +51,16 @@ Para **detener**: cierra la ventana de Terminal.
 
 ## Requisitos
 
-- macOS con `python3` o `ruby` (cualquiera de los dos; vienen con macOS). El lanzador los detecta solo.
-- Navegador Chrome recomendado.
+- **macOS:** `python3` o `ruby` (cualquiera; vienen con macOS). El lanzador los detecta solo.
+- **Windows:** Python (recomendado); si no lo tienes, el lanzador usa un servidor de PowerShell
+  incluido (PowerShell viene con Windows). Si PowerShell falla por permisos, instala Python desde python.org.
+- Navegador **Chrome o Edge** recomendado.
 - **Copia la carpeta COMPLETA** (incluye `vendor/` con el motor). Sin esa carpeta no hay detección de persona.
 
 ## Estructura
 
 - `dj-ascii-cam.html` — la app.
-- `start.command` — lanzador offline (servidor local, sin internet).
+- `start.command` — lanzador offline para **macOS**.
+- `start.bat` — lanzador offline para **Windows**.
+- `serve.ps1` — servidor de respaldo para Windows sin Python (PowerShell).
 - `vendor/mediapipe/` — motor de segmentación persona/fondo (local, no requiere internet).
