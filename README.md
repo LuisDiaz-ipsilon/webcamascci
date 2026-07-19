@@ -9,14 +9,15 @@ Webcam en vivo → ASCII en tiempo real para proyector, con **detección de pers
    - **macOS:** `start.command`
    - **Windows:** `start.bat`
 
-   Se abre una terminal (déjala abierta) y el navegador con la app.
+   Se abre una terminal con las instrucciones. **Déjala abierta** (cerrarla apaga el servidor).
    - macOS, si bloquea el `.command` la primera vez: clic derecho → **Abrir** → **Abrir**.
    - Windows, si aparece "Windows protegió tu PC": **Más información** → **Ejecutar de todas formas**.
-2. Clic en **▶ Iniciar cámara + mic** y da permiso de **cámara** y **micrófono**.
-3. Conecta el proyector como segunda pantalla, arrastra la ventana ahí, tecla **F** = pantalla completa.
-4. Tecla **H** = ocultar el panel para que no salga en el proyector.
+2. **Copia la dirección que aparece en la terminal** (`http://localhost:8177/dj-ascii-cam.html`) y **pégala en Chrome**. (No se abre solo, a propósito.)
+3. Clic en **▶ Iniciar cámara + mic** y da permiso de **cámara** y **micrófono**.
+4. Conecta el proyector como segunda pantalla, arrastra la ventana ahí, tecla **F** = pantalla completa.
+5. Tecla **H** = ocultar el panel para que no salga en el proyector.
 
-Para **detener**: cierra la ventana de Terminal.
+Para **detener**: cierra la ventana de la terminal.
 
 > ⚠️ Ábrelo **siempre con el lanzador** (`start.command` en Mac, `start.bat` en Windows), no con
 > doble clic al HTML. El motor de detección de personas necesita el servidor local (restricción de
