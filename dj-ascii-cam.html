@@ -40,6 +40,7 @@
   #hint {
     position:fixed; bottom:14px; left:50%; transform:translateX(-50%); z-index:10;
     color:#555; font-family:system-ui,sans-serif; font-size:12px; pointer-events:none;
+    opacity:1; transition:opacity .6s ease;
   }
   #status { margin-top:10px; font-size:12px; color:#8ad; }
   #err { color:#ff6b6b; margin-top:8px; font-size:12px; }
@@ -348,6 +349,18 @@ document.onkeydown = e=>{
   if(e.key==="h"||e.key==="H") panel.classList.toggle("hidden");
   if(e.key==="f"||e.key==="F") document.documentElement.requestFullscreen();
 };
+
+// La leyenda de abajo se muestra los primeros 2 minutos y luego se oculta.
+// Reaparece 15 segundos cada vez que se hace clic en la pantalla.
+let hintTimer;
+function showHint(ms){
+  const h = $("hint");
+  h.style.opacity = "1";
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(()=>{ h.style.opacity = "0"; }, ms);
+}
+showHint(120000);                                          // 2 min al abrir
+document.addEventListener("click", ()=> showHint(15000));  // 15 s por cada clic
 </script>
 </body>
 </html>
