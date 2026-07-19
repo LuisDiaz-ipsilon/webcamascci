@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DJ ASCII Cam</title>
+<!-- Segmentacion persona/fondo (Google MediaPipe). Necesita internet para cargar. -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js"
+        crossorigin="anonymous"
+        onerror="window.__segErr=true"></script>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:100%; height:100%; background:#000; overflow:hidden; cursor:default; }
+  body.playing { cursor:none; }
+  #ascii {
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    color:#fff; background:#000; z-index:1;
+    font-family:'Courier New',monospace; font-weight:bold;
+    white-space:pre; line-height:1; letter-spacing:0;
+    text-align:center; user-select:none;
+  }
+  /* capa de la persona (letras mayusculas grandes) encima del fondo */
+  #pcanvas {
+    position:fixed; top:0; left:0; z-index:5; pointer-events:none;
+  }
+  #panel {
+    position:fixed; top:12px; left:12px; z-index:10;
+    background:rgba(20,20,20,.92); border:1px solid #333; border-radius:10px;
+    padding:16px; color:#eee; font-family:system-ui,sans-serif; font-size:13px;
+    width:260px; backdrop-filter:blur(4px); max-height:96vh; overflow:auto;
+  }
+  #panel.hidden { display:none; }
+  #panel h2 { font-size:14px; margin-bottom:10px; }
+  #panel label { display:block; margin:10px 0 3px; opacity:.8; }
+  #panel input[type=range]{ width:100%; }
+  #panel button {
+    width:100%; margin-top:6px; padding:10px; border:0; border-radius:8px;
+    background:#fff; color:#000; font-weight:bold; cursor:pointer; font-size:13px;
+  }
+  #panel button.sec { background:#333; color:#fff; }
+  #panel .val { float:right; opacity:.6; }
+  #hint {
+    position:fixed; bottom:14px; left:50%; transform:translateX(-50%); z-index:10;
+    color:#555; font-family:system-ui,sans-serif; font-size:12px; pointer-events:none;
+  }
+  #status { margin-top:10px; font-size:12px; color:#8ad; }
+  #err { color:#ff6b6b; margin-top:8px; font-size:12px; }
+</style>
+</head>
+<body>
+<pre id="ascii"></pre>
+<canvas id="pcanvas"></canvas>
+
+<div id="panel">
+  <h2>DJ ASCII Cam</h2>
+  <button id="start">▶ Iniciar cámara + mic</button>
+
+  <label>Resolución fondo <span class="val" id="rw">110</span></label>
+  <input type="range" id="res" min="50" max="200" value="110">
+
+  <label>Tamaño letra persona (menor = más grande) <span class="val" id="rp">44</span></label>
+  <input type="range" id="pres" min="20" max="90" value="44">
+
+  <label>Sensibilidad persona <span class="val" id="rt">0.50</span></label>
+  <input type="range" id="pthr" min="0.1" max="0.9" step="0.05" value="0.5">
+
+  <label><input type="checkbox" id="personFx" checked> Efecto persona (letras grandes)</label>
+  <label><input type="checkbox" id="cutBg" checked> Recortar fondo detrás de la persona</label>
+
+  <label>Reacción al audio <span class="val" id="rg">1.4</span></label>
+  <input type="range" id="gain" min="0" max="3" step="0.1" value="1.4">
+
+  <label>Contraste <span class="val" id="rc">1.0</span></label>
+  <input type="range" id="contrast" min="0.4" max="2.5" step="0.1" value="1.0">
+
+  <label><input type="checkbox" id="invert"> Invertir fondo</label>
+  <label><input type="checkbox" id="mirror" checked> Espejo</label>
+
+  <button id="full" class="sec">⛶ Pantalla completa</button>
+  <div id="status">Segmentación: sin iniciar</div>
+  <div id="err"></div>
+</div>
+<div id="hint">H = ocultar panel · F = pantalla completa</div>
+
+<script>
+// ---- juegos de caracteres ----
+const CHARS      = " .:-=+*#%@";   // fondo: oscuro(espacio) -> claro(@)
+const CHARS_INV  = "@%#*+=-:. ";
+// persona: MAYUSCULAS ordenadas de poca a mucha "tinta" (oscuro -> claro)
+const PERSON_CHARS = " .:ILFTJYVCXZUOSKHAEPBDGQNWM@";
+
+const $ = id => document.getElementById(id);
+const pre = $("ascii"), panel = $("panel"), errBox = $("err"), statusBox = $("status");
+
+const video = document.createElement("video");
+video.playsInline = true; video.muted = true;
+
+// canvas de muestreo (offscreen)
+const bgV = document.createElement("canvas"), ctxBgV = bgV.getContext("2d",{willReadFrequently:true}); // video fondo
+const bgM = document.createElement("canvas"), ctxBgM = bgM.getContext("2d",{willReadFrequently:true}); // mascara fondo
+const pV  = document.createElement("canvas"), ctxPV  = pV.getContext("2d",{willReadFrequently:true});  // video persona
+const pM  = document.createElement("canvas"), ctxPM  = pM.getContext("2d",{willReadFrequently:true});  // mascara persona
+
+// canvas visible de la persona
+const pcv = $("pcanvas"), pctx = pcv.getContext("2d");
+
+let analyser, audioData, running=false, W=110, mirrorOn=true;
+
+// ---- segmentacion persona ----
+let selfieSeg=null, latestMask=null, segBusy=false, gotMask=false;
+
+function initSeg(){
+  if(window.__segErr || typeof SelfieSegmentation === "undefined"){
+    statusBox.textContent = "Segmentación no disponible (sin internet). Modo básico.";
+    statusBox.style.color = "#e0a";
+    return;
+  }
+  try{
+    selfieSeg = new SelfieSegmentation({
+      locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/${f}`
+    });
+    selfieSeg.setOptions({ modelSelection:1 }); // 1 = rápido
+    selfieSeg.onResults(r => { latestMask = r.segmentationMask; gotMask=true; segBusy=false; });
+    statusBox.textContent = "Segmentación: cargando modelo...";
+  }catch(e){
+    statusBox.textContent = "Segmentación falló: "+e.message+". Modo básico.";
+    selfieSeg = null;
+  }
+}
+
+async function start(){
+  try{
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video:{ width:{ideal:1280}, height:{ideal:720} },
+      audio:true
+    });
+    video.srcObject = stream;
+    await video.play();
+
+    const AC = window.AudioContext||window.webkitAudioContext;
+    const actx = new AC();
+    const src = actx.createMediaStreamSource(stream);
+    analyser = actx.createAnalyser();
+    analyser.fftSize = 512;
+    src.connect(analyser);
+    audioData = new Uint8Array(analyser.frequencyBinCount);
+
+    initSeg();
+
+    running = true;
+    document.body.classList.add("playing");
+    $("start").textContent = "● En vivo";
+    $("start").style.background = "#2ecc71";
+    loop();
+  }catch(e){
+    errBox.textContent = "Error: "+e.message+". Da permiso de cámara y micrófono.";
+  }
+}
+
+function audioLevel(){
+  if(!analyser) return 0;
+  analyser.getByteFrequencyData(audioData);
+  let sum=0; const n=Math.floor(audioData.length*0.6);
+  for(let i=0;i<n;i++) sum+=audioData[i];
+  return (sum/n)/255;
+}
+
+// dibuja src (video o mascara) en un ctx respetando el espejo
+function drawSrc(cx, w, h, src){
+  cx.clearRect(0,0,w,h);
+  if(mirrorOn){ cx.save(); cx.translate(w,0); cx.scale(-1,1); cx.drawImage(src,0,0,w,h); cx.restore(); }
+  else cx.drawImage(src,0,0,w,h);
+}
+
+let flick = 0;
+function loop(){
+  if(!running) return;
+  requestAnimationFrame(loop);
+  if(video.readyState < 2) return;
+
+  // alimentar segmentacion (asíncrono, desacoplado del render)
+  if(selfieSeg && !segBusy){
+    segBusy = true;
+    selfieSeg.send({ image: video }).catch(()=>{ segBusy=false; });
+  }
+
+  mirrorOn = $("mirror").checked;
+  const fx  = $("personFx").checked && gotMask && latestMask;
+  const cut = fx && $("cutBg").checked;
+  const thr = parseFloat($("pthr").value);
+
+  if(fx && statusBox.textContent.indexOf("activo")<0){
+    statusBox.textContent = "Segmentación: activo ✓";
+    statusBox.style.color = "#8f8";
+  }
+
+  // --- rejilla del fondo ---
+  W = parseInt($("res").value);
+  const ratio = (video.videoHeight/video.videoWidth) * 0.5; // caracteres ~2x altos
+  const H = Math.max(10, Math.round(W*ratio));
+  bgV.width=W; bgV.height=H; drawSrc(ctxBgV,W,H,video);
+  const img = ctxBgV.getImageData(0,0,W,H).data;
+
+  let bgMask=null;
+  if(cut){ bgM.width=W; bgM.height=H; drawSrc(ctxBgM,W,H,latestMask); bgMask = ctxBgM.getImageData(0,0,W,H).data; }
+
+  // --- audio ---
+  const gain = parseFloat($("gain").value);
+  const contrast = parseFloat($("contrast").value);
+  const lvl = audioLevel();
+  flick = flick*0.6 + lvl*0.4;
+  const beat = 1 + (flick*gain - 0.15);
+  const chars = $("invert").checked ? CHARS_INV : CHARS;
+
+  let out = "";
+  for(let y=0;y<H;y++){
+    for(let x=0;x<W;x++){
+      const i=(y*W+x)*4;
+      if(cut && bgMask[i]/255 > thr){ out += " "; continue; } // recortar persona del fondo
+      let l=(img[i]*0.299+img[i+1]*0.587+img[i+2]*0.114)/255;
+      l=(l-0.5)*contrast+0.5;
+      l*=beat;
+      l=Math.max(0,Math.min(1,l));
+      out += chars[Math.min(chars.length-1, Math.floor(l*(chars.length-1)+1e-4))];
+    }
+    out += "\n";
+  }
+  pre.textContent = out;
+
+  const fs = Math.min(window.innerWidth/W*1.65, window.innerHeight/H);
+  pre.style.fontSize = fs + "px";
+  pre.style.opacity = (0.85 + Math.min(0.15, flick*0.4)).toFixed(3);
+
+  // --- capa de la persona (letras mayusculas grandes) ---
+  renderPerson(fx, thr, contrast, beat, ratio);
+}
+
+function renderPerson(fx, thr, contrast, beat, ratio){
+  // el canvas de la persona se ajusta EXACTO al bloque del <pre> para alinear
+  const rect = pre.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio||1, 2);
+  pcv.style.left = rect.left+"px"; pcv.style.top = rect.top+"px";
+  pcv.style.width = rect.width+"px"; pcv.style.height = rect.height+"px";
+  pcv.width  = Math.max(1, Math.round(rect.width*dpr));
+  pcv.height = Math.max(1, Math.round(rect.height*dpr));
+  pctx.setTransform(dpr,0,0,dpr,0,0);
+  pctx.clearRect(0,0,rect.width,rect.height);
+  if(!fx) return;
+
+  // rejilla mas gruesa = letras mas grandes
+  const W2 = parseInt($("pres").value);
+  const H2 = Math.max(6, Math.round(W2*ratio));
+  pV.width=W2; pV.height=H2; drawSrc(ctxPV,W2,H2,video);
+  pM.width=W2; pM.height=H2; drawSrc(ctxPM,W2,H2,latestMask);
+  const vd = ctxPV.getImageData(0,0,W2,H2).data;
+  const md = ctxPM.getImageData(0,0,W2,H2).data;
+
+  const cw = rect.width/W2, ch = rect.height/H2;
+  const fs = cw/0.6; // ancho de glifo monospace ~0.6em
+  pctx.font = `bold ${fs}px 'Courier New',monospace`;
+  pctx.textAlign = "center";
+  pctx.textBaseline = "middle";
+  pctx.fillStyle = "#fff";
+
+  for(let y=0;y<H2;y++){
+    for(let x=0;x<W2;x++){
+      const i=(y*W2+x)*4;
+      if(md[i]/255 <= thr) continue;         // solo donde hay persona
+      let l=(vd[i]*0.299+vd[i+1]*0.587+vd[i+2]*0.114)/255;
+      l=(l-0.5)*contrast+0.5;
+      l*=beat;
+      l=Math.max(0,Math.min(1,l));
+      const c = PERSON_CHARS[Math.min(PERSON_CHARS.length-1, Math.floor(l*(PERSON_CHARS.length-1)+1e-4))];
+      if(c===" ") continue;
+      pctx.fillText(c, x*cw + cw/2, y*ch + ch/2);
+    }
+  }
+}
+
+// ---- UI ----
+$("start").onclick = ()=>{ if(!running) start(); };
+$("res").oninput  = e=> $("rw").textContent=e.target.value;
+$("pres").oninput = e=> $("rp").textContent=e.target.value;
+$("pthr").oninput = e=> $("rt").textContent=parseFloat(e.target.value).toFixed(2);
+$("gain").oninput = e=> $("rg").textContent=e.target.value;
+$("contrast").oninput = e=> $("rc").textContent=e.target.value;
+$("full").onclick = ()=> document.documentElement.requestFullscreen();
+document.onkeydown = e=>{
+  if(e.key==="h"||e.key==="H") panel.classList.toggle("hidden");
+  if(e.key==="f"||e.key==="F") document.documentElement.requestFullscreen();
+};
+</script>
+</body>
+</html>
